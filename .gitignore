@@ -1,0 +1,16 @@
+# 数据库与索引
+*.db
+
+
+# 临时文件与上传内容
+static/uploads/*
+static/outputs/*
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 虚拟环境
+venv/
+.env
+

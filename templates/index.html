@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title> PDF 智能转换平台</title>
+
+    <!-- 1. 引入本地的 Tailwind CSS -->
+    <script src="/static/js/tailwind.js"></script>
+    <script>
+        tailwind.config = { theme: { extend: { colors: { primary: '#3b82f6' } } } }
+    </script>
+
+    <!-- 2. 引入本地的其他必要 JS 库 -->
+    <script src="/static/js/vue.js"></script>
+    <script src="/static/js/axios.js"></script>
+    <script src="/static/js/marked.js"></script>
+
+    <style>
+        /* 隐藏 Vue 尚未加载时的原始代码 */
+        [v-cloak] {
+            display: none;
+        }
+
+        /* 优化的滚动条样式 */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background-color: #cbd5e1;
+            border-radius: 20px;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-50 font-sans text-gray-800">
+
+    <div id="app" v-cloak>
+
+        <!-- 登录/注册页面 -->
+        <div v-if="!isLoggedIn" class="min-h-screen flex items-center justify-center bg-gray-100">
+            <div class="max-w-md w-full bg-white rounded-xl shadow-lg p-8">
+                <div class="text-center mb-8">
+                    <h2 class="text-2xl font-bold text-gray-800">🚀 PDF 转 Markdown</h2>
+                    <p class="text-sm text-gray-500 mt-2">内部智能结构化转换平台</p>
+                </div>
+
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">用户名</label>
+                        <input v-model="authForm.username" type="text"
+                            class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">密码</label>
+                        <input v-model="authForm.password" type="password"
+                            class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary">
+                    </div>
+                    <div class="flex gap-4 pt-2">
+                        <button @click="handleLogin"
+                            class="w-full bg-primary text-white py-2 px-4 rounded-lg hover:bg-blue-600 transition">登录</button>
+                        <button @click="handleRegister"
+                            class="w-full bg-white text-primary border border-primary py-2 px-4 rounded-lg hover:bg-blue-50 transition">注册</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 工作台页面 -->
+        <div v-else class="min-h-screen flex flex-col">
+            <!-- 顶部导航条 & 监控仪表盘 -->
+            <nav class="bg-white shadow-sm px-6 py-4 flex justify-between items-center">
+                <h1 class="text-xl font-bold text-primary flex items-center gap-2">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z">
+                        </path>
+                    </svg>
+                    PDF 结构化引擎
+                </h1>
+
+                <!-- 机器监控区 -->
+                <div class="flex items-center gap-6 text-sm text-gray-600 border-x px-6 mx-4 border-gray-200">
+                    <div class="flex flex-col items-center">
+                        <span class="text-xs text-gray-400">系统 CPU</span>
+                        <span class="font-bold" :class="sysMonitor.cpu > 80 ? 'text-red-500' : 'text-green-600'">{{
+                            sysMonitor.cpu }}%</span>
+                    </div>
+                    <div class="flex flex-col items-center">
+                        <span class="text-xs text-gray-400">系统内存</span>
+                        <span class="font-bold" :class="sysMonitor.ram > 80 ? 'text-red-500' : 'text-blue-600'">{{
+                            sysMonitor.ram }}%</span>
+                    </div>
+                    <div class="flex flex-col items-center">
+                        <span class="text-xs text-gray-400">当前排队任务</span>
+                        <span class="font-bold text-orange-500">{{ sysMonitor.queue_size }} 个</span>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-4">
+                    <span class="text-sm bg-gray-100 px-3 py-1 rounded-full">👤 {{ username }}</span>
+                    <button @click="logout" class="text-sm text-gray-500 hover:text-red-500 transition">退出登录</button>
+                </div>
+            </nav>
+
+            <div class="container mx-auto mt-6 flex gap-6 px-4 flex-1 pb-6 overflow-hidden">
+
+                <!-- 左侧侧边栏 -->
+                <div class="w-1/3 bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col">
+                    <!-- 上传区 -->
+                    <div
+                        class="border-2 border-dashed border-blue-200 rounded-xl p-6 text-center bg-blue-50/50 hover:bg-blue-50 transition cursor-pointer relative">
+                        <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                            accept=".pdf,image/png,image/jpeg,image/jpg,image/bmp,image/webp" @change="uploadFile"
+                            :disabled="isUploading">
+                        <svg class="mx-auto h-10 w-10 text-primary mb-2" fill="none" viewBox="0 0 24 24"
+                            stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                        </svg>
+                        <p class="text-sm text-primary font-medium">{{ isUploading ? '正在上传...' : '点击或拖拽 PDF/图片 上传' }}
+                        </p>
+                        <p class="text-xs text-gray-400 mt-1">上传后将自动进入后台排队转换</p>
+                    </div>
+
+                    <!-- 历史任务列表 -->
+                    <h3 class="mt-6 font-semibold text-gray-700 border-b pb-2 flex justify-between items-center">
+                        历史记录
+                        <button @click="fetchTasks" class="text-xs text-primary hover:underline">刷新</button>
+                    </h3>
+
+                    <ul class="mt-3 flex-1 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+                        <li v-if="tasks.length === 0" class="text-center text-gray-400 text-sm py-4">暂无历史记录</li>
+                        <li v-for="task in tasks" :key="task.id" @click="previewTask(task)"
+                            class="p-3 bg-white border border-gray-100 rounded-lg flex justify-between items-center cursor-pointer hover:border-primary hover:shadow-sm transition"
+                            :class="{'ring-1 ring-primary border-primary': currentPreviewTask?.id === task.id}">
+                            <div class="flex-1 min-w-0 pr-2">
+                                <div class="truncate text-sm font-medium text-gray-800" :title="task.filename">{{
+                                    task.filename }}</div>
+                                <div class="text-xs text-gray-400 mt-1">{{ formatDate(task.created_at) }}</div>
+                            </div>
+
+                            <!-- 状态指示器 -->
+                            <span v-if="task.status === 'pending'"
+                                class="shrink-0 px-2 py-1 text-[10px] rounded bg-gray-100 text-gray-600">排队中</span>
+                            <span v-else-if="task.status === 'processing'"
+                                class="shrink-0 px-2 py-1 text-[10px] rounded bg-blue-100 text-blue-700 animate-pulse">处理中</span>
+                            <span v-else-if="task.status === 'completed'"
+                                class="shrink-0 px-2 py-1 text-[10px] rounded bg-green-100 text-green-700">已完成</span>
+                            <span v-else
+                                class="shrink-0 px-2 py-1 text-[10px] rounded bg-red-100 text-red-700">失败</span>
+                        </li>
+                    </ul>
+                </div>
+
+                <!-- 右侧预览区 -->
+                <div class="w-2/3 bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col relative">
+                    <div v-if="currentPreviewTask" class="flex justify-between items-center border-b pb-4 mb-4">
+                        <h2 class="text-lg font-bold text-gray-800 flex items-center gap-2">
+                            📑 文档预览 <span class="text-sm font-normal text-gray-500">({{ currentPreviewTask.filename
+                                }})</span>
+                        </h2>
+                        <a v-if="currentPreviewTask.status === 'completed'" :href="currentPreviewTask.md_url" download
+                            class="bg-primary text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-600 shadow-md transition flex items-center gap-1">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                            </svg>
+                            下载 Markdown
+                        </a>
+                    </div>
+
+                    <!-- Markdown 渲染容器 (Typography prose) -->
+                    <div class="flex-1 overflow-y-auto px-2 prose prose-sm max-w-none prose-blue custom-scrollbar"
+                        v-html="previewHtml">
+                    </div>
+
+                    <!-- 空状态展示 -->
+                    <div v-if="!currentPreviewTask"
+                        class="absolute inset-0 flex flex-col items-center justify-center text-gray-400 bg-gray-50/50 rounded-xl">
+                        <svg class="w-16 h-16 mb-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10">
+                            </path>
+                        </svg>
+                        <p>在左侧选择已完成的任务即可预览 Markdown</p>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <style>
+        /* 自定义滚动条使其更美观 */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background-color: #cbd5e1;
+            border-radius: 20px;
+        }
+
+        [v-cloak] {
+            display: none;
+        }
+    </style>
+
+    <script>
+        const { createApp, ref, onMounted, onUnmounted } = Vue;
+
+        createApp({
+            setup() {
+                const isLoggedIn = ref(false);
+                const username = ref('');
+                const authForm = ref({ username: '', password: '' });
+
+                const tasks = ref([]);
+                const isUploading = ref(false);
+                const sysMonitor = ref({ cpu: 0, ram: 0, queue_size: 0 });
+
+                const currentPreviewTask = ref(null);
+                const previewHtml = ref('');
+
+                let pollInterval = null;
+
+                // 初始化检查登录态
+                onMounted(() => {
+                    const token = localStorage.getItem('token');
+                    const user = localStorage.getItem('username');
+                    if (token && user) {
+                        isLoggedIn.value = true;
+                        username.value = user;
+                        axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+                        startPolling();
+                    }
+                });
+
+                onUnmounted(() => {
+                    if (pollInterval) clearInterval(pollInterval);
+                });
+
+                // 登录与注册
+                const handleLogin = async () => {
+                    try {
+                        const formData = new FormData();
+                        formData.append('username', authForm.value.username);
+                        formData.append('password', authForm.value.password);
+                        const res = await axios.post('/api/login', formData);
+                        localStorage.setItem('token', res.data.access_token);
+                        localStorage.setItem('username', res.data.username);
+                        axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.access_token}`;
+                        isLoggedIn.value = true;
+                        username.value = res.data.username;
+                        startPolling();
+                    } catch (e) { alert(e.response?.data?.detail || "登录失败"); }
+                };
+
+                const handleRegister = async () => {
+                    try {
+                        const formData = new FormData();
+                        formData.append('username', authForm.value.username);
+                        formData.append('password', authForm.value.password);
+
+                        const res = await axios.post('/api/register', formData);
+
+                        // 1. 先存数据
+                        localStorage.setItem('token', res.data.access_token);
+                        localStorage.setItem('username', res.data.username);
+                        axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.access_token}`;
+
+                        // 2. 再改状态（触发 UI 切换）
+                        username.value = res.data.username;
+                        isLoggedIn.value = true;
+
+                        // 3. 启动后台任务
+                        startPolling();
+
+                        console.log("注册成功并已跳转");
+                    } catch (e) {
+                        alert(e.response?.data?.detail || "注册失败");
+                    }
+                };
+
+                const logout = () => {
+                    localStorage.clear();
+                    isLoggedIn.value = false;
+                    if (pollInterval) clearInterval(pollInterval);
+                };
+
+                // 轮询数据 (任务和机器监控)
+                const startPolling = () => {
+                    fetchTasks();
+                    fetchMonitor();
+                    pollInterval = setInterval(() => {
+                        fetchTasks();
+                        fetchMonitor();
+                    }, 3000); // 每3秒刷新一次
+                };
+
+                const fetchTasks = async () => {
+                    try {
+                        const res = await axios.get('/api/tasks');
+                        tasks.value = res.data;
+
+                        // 如果当前预览的任务状态从处理中变成了已完成，自动加载预览
+                        if (currentPreviewTask.value) {
+                            const updatedTask = tasks.value.find(t => t.id === currentPreviewTask.value.id);
+                            if (updatedTask && updatedTask.status === 'completed' && currentPreviewTask.value.status !== 'completed') {
+                                currentPreviewTask.value = updatedTask;
+                                loadPreview(updatedTask.id);
+                            } else {
+                                currentPreviewTask.value = updatedTask; // 同步最新状态
+                            }
+                        }
+                    } catch (e) { if (e.response?.status === 401) logout(); }
+                };
+
+                const fetchMonitor = async () => {
+                    try {
+                        const res = await axios.get('/api/monitor');
+                        sysMonitor.value = res.data;
+                    } catch (e) { }
+                };
+
+                // 上传文件
+                const uploadFile = async (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    // if (file.type !== 'application/pdf') {
+                    //     alert('只能上传 PDF 文件！');
+                    //     return;
+                    // }
+
+                    isUploading.value = true;
+                    const formData = new FormData();
+                    formData.append('file', file);
+
+                    try {
+                        await axios.post('/api/upload', formData, {
+                            headers: { 'Content-Type': 'multipart/form-data' }
+                        });
+                        fetchTasks(); // 立即刷新列表
+                    } catch (err) {
+                        alert('上传失败');
+                    } finally {
+                        isUploading.value = false;
+                        e.target.value = ''; // 清空选择
+                    }
+                };
+
+                // 预览任务
+                const previewTask = (task) => {
+                    currentPreviewTask.value = task;
+                    if (task.status === 'completed') {
+                        loadPreview(task.id);
+                    } else if (task.status === 'processing') {
+                        previewHtml.value = '<div class="text-center text-blue-500 mt-20">🤖 正在调用大模型和OCR引擎提取结构，请稍候...</div>';
+                    } else if (task.status === 'pending') {
+                        previewHtml.value = '<div class="text-center text-gray-500 mt-20">⏳ 文件正在队列中排队，请耐心等待...</div>';
+                    } else {
+                        previewHtml.value = '<div class="text-center text-red-500 mt-20">❌ 转换失败，请检查文件是否损坏。</div>';
+                    }
+                };
+
+                const loadPreview = async (taskId) => {
+                    previewHtml.value = '<div class="text-center text-gray-500 mt-20">正在加载文档内容...</div>';
+                    try {
+                        const res = await axios.get(`/api/preview/${taskId}`);
+                        // 使用 marked 解析为 html
+                        previewHtml.value = marked.parse(res.data.content);
+                    } catch (e) {
+                        previewHtml.value = '<div class="text-center text-red-500 mt-20">加载预览失败</div>';
+                    }
+                };
+
+                const formatDate = (dateStr) => {
+                    const d = new Date(dateStr + 'Z'); // 处理UTC时区
+                    return `${d.getMonth() + 1}-${d.getDate()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+                };
+
+                return {
+                    isLoggedIn, authForm, handleLogin, handleRegister, logout, username,
+                    tasks, isUploading, uploadFile, fetchTasks,
+                    sysMonitor, currentPreviewTask, previewTask, previewHtml, formatDate
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+
+</html>
